@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>把这颗键换成你的字 · Larus</title>
+<style>
+body{background:#080d15;color:#efede4;font:15px system-ui;margin:4vh auto;padding:0 2vw;max-width:1100px}
+canvas{background:#091120;width:100%;border-radius:16px;display:block}nav{display:flex;gap:12px;margin:14px 0;align-items:center;flex-wrap:wrap}
+input,button{font:inherit;accent-color:#ffc85f;background:#17243a;color:inherit;border:1px solid #42516c;border-radius:8px;padding:9px}button{cursor:pointer}button:first-child{background:#ffd066;color:#161410}
+#seek{flex:1;width:120px}#word{width:6em}small{color:#a9bace}output{font-variant-numeric:tabular-nums}
+</style>
+<canvas width="1280" height="720"></canvas>
+<nav><button id="play">暂停</button><input type="range" id="seek" min="0" max="4" value="0" step="0.001" aria-label="进度"><output id="time"></output>
+<input id="word" value="改" maxlength="6" aria-label="弹出的字"><button id="save">导出 PNG 序列</button></nav>
+<small id="status">把「改」换成你的名字试试。导出需要支持文件夹写入的桌面浏览器，选一个空文件夹。</small>
+<script>
+const $=s=>document.getElementById(s),c=document.querySelector('canvas'),g=c.getContext('2d');
+const duration=4, fps=30;
+const clamp=x=>Math.min(1,Math.max(0,x)),ease=x=>{x=clamp(x);return x*x*(3-2*x)};
+function renderAt(t){
+  const fly=ease(t/2.4),hit=ease((t-1.42)/.18)-ease((t-1.60)/.18),jump=ease((t-1.63)/.34);
+  const angle=-.6+.82*fly+.06*Math.sin(t*3),C=Math.cos(angle),S=Math.sin(angle);
+  const pitch=.88-.4*fly,H=Math.sin(pitch),D=Math.cos(pitch);
+  const dist=1200-435*fly+110*jump,center=364+jump*132;
+  function pt(x,y,z){
+    const u=C*x+S*z,v=C*z-S*x,w=1000/(dist-v*D-y*H);
+    return [640+u*w, center+(v*H-y*D)*w];
+  }
+  const bg=g.createRadialGradient(615,350,0,615,350,780);
+  bg.addColorStop(0,'#135570');bg.addColorStop(.7,'#0a192e');bg.addColorStop(1,'#060b17');
+  g.fillStyle=bg;g.fillRect(0,0,1280,720);
+  function poly(points,fill,line){
+    g.beginPath();points.forEach(p=>g.lineTo(...p));g.closePath();g.fillStyle=fill;g.fill();
+    if(line){g.strokeStyle=line;g.lineWidth=1.5;g.stroke()}
+  }
+  const blocks=[];
+  for(let i=-3;i<=3;i++)for(let j=-1;j<=1;j++){
+    const x=i*169,z=j*169,main=!i&&!j,y=main?80-55*hit:37;
+    const ring=(sy,r)=>[[-r+14,-r],[r-14,-r],[r,-r+14],[r,r-14],[r-14,r],[-r+14,r],[-r,r-14],[-r,-r+14]].map(([a,b])=>pt(x+a,sy,z+b));
+    const top=ring(y,66),base=ring(-36,79);
+    blocks.push([C*z-S*x,()=>{
+      for(let k=0;k<8;k++){
+        const l=(k+1)%8;
+        if((top[l][0]-top[k][0])*(base[k][1]-top[k][1])-(top[l][1]-top[k][1])*(base[k][0]-top[k][0])<0)
+          poly([top[k],top[l],base[l],base[k]],main?(k<4?'#bf6418':'#ef9225'):(k<4?'#101a36':'#0d1628'));
+      }
+      let col=g.createLinearGradient(...top[0],...top[4]);
+      col.addColorStop(0,main?'#ffffbf':'#425e7c');col.addColorStop(1,main?'#ffac2d':'#182941');
+      poly(top,col,main?'#ffeab7':'#6289a4');
+      const a=pt(x,y+1,z);g.fillStyle=main?'#68390e':'#7a96ae';g.textAlign='center';
+      g.font='bold '+Math.max(16,(top[1][0]-top[0][0])*.21)+'px system-ui';
+      g.fillText(main?'↵':String.fromCharCode(65+(i+3)+(j+1)*7),a[0],a[1]+5);
+    }]);
+  }
+  blocks.sort((a,b)=>a[0]-b[0]).forEach(b=>b[1]());
+  if(jump>0){
+    const u=t-1.63,word=$('word').value.trim()||'改',y=pt(0,80,0)[1]-jump*(205+Math.sin(u*4)*12)-Math.sin(Math.min(1,u/.52)*Math.PI)*78;
+    g.save();g.translate(640,y);g.rotate(-.09+.06*Math.sin(u*3));g.scale(jump,jump);
+    g.textBaseline='middle';g.font='1000 232px "Microsoft YaHei",sans-serif';
+    g.shadowColor='#3fe1ff';g.shadowBlur=40;g.fillStyle='#28e6ff';g.fillText(word,0,0,840);g.shadowBlur=0;
+    for(let k=18;k>=0;k--){g.fillStyle=k?'#0c7197':'#bcfcff';g.fillText(word,k*.64,k,840)}
+    g.restore();
+    for(let i=0;i<28;i++){
+      const a=i*2.4,r=(85+i%5*24)*Math.min(2,u*3),x=640+Math.cos(a)*r,b=394+Math.sin(a)*r*.6-u*60;
+      g.fillStyle='rgba(255,208,94,'+clamp(1-u*.83)+')';g.fillRect(x,b,5,9);
+    }
+  }
+  $('time').textContent=t.toFixed(2)+' / 4.00';$('seek').value=t;
+}
+let t=0, running=true, prev=performance.now(), saving=false;
+function run(on){running=on;$('play').textContent=on?'暂停':'播放'}
+function tick(now){if(running&&!saving){t=(t+(now-prev)/1000)%duration;renderAt(t)}prev=now;requestAnimationFrame(tick)}
+$('play').onclick=()=>run(!running);
+$('word').oninput=()=>renderAt(t);
+$('seek').oninput=e=>{run(false);t=+e.target.value;renderAt(t)};
+$('save').onclick=async()=>{
+  if(!window.showDirectoryPicker)return $('status').textContent='请用桌面 Chrome 或 Edge 打开后再导出。';
+  run(false);saving=true;document.querySelectorAll('nav>*').forEach(e=>e.disabled=true);
+  try{
+    const dir=await showDirectoryPicker({mode:'readwrite'});
+    if(!(await dir.keys().next()).done)throw Error('请选空目录，避免覆盖旧帧');
+    for(let i=0;i<fps*duration;i++){
+      renderAt(i/fps);const blob=await new Promise(r=>c.toBlob(r,'image/png'));
+      const file=await dir.getFileHandle(String(i).padStart(6,'0')+'.png',{create:true});
+      const w=await file.createWritable();await w.write(blob);await w.close();
+      $('status').textContent='正在写入 '+(i+1)+' / '+fps*duration;
+    }
+    $('status').textContent='已导出 120 帧。用 pack.py 加上 --fps 30 --count 120 合成 MP4。';
+  }catch(e){$('status').textContent=e.message}
+  finally{saving=false;document.querySelectorAll('nav>*').forEach(e=>e.disabled=false);renderAt(t)}
+};
+requestAnimationFrame(tick);
+</script></html>

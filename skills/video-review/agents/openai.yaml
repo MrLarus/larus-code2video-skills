@@ -1,0 +1,4 @@
+interface:
+  display_name: "Video Review · 本地审片台"
+  short_description: "打开离线审片页，点字幕跳转，切换同一时刻的新旧版并复制意见"
+  default_prompt: "用 $video-review 为这两版视频准备本地审片页，我要按字幕定位并对比新旧版。"

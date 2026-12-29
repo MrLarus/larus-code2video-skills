@@ -1,0 +1,4 @@
+interface:
+  display_name: "Motion Polish · 动画与运镜优化"
+  short_description: "查找画面停滞的片段，调整字幕、镜头和卡点，输出同拍对比"
+  default_prompt: "用 $motion-polish 看一下这段动画，保留原来的笑点，先做一段修改前后对比。"

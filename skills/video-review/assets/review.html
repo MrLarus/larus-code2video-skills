@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; media-src blob:; img-src data:">
+<title>审片台 · Larus Code2Video</title>
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--gold:#ffcf68;--fg:#eff3fb;--dim:#a1a8ba;--edge:#2b303b;--bg:#151820}body{margin:0;background:#0c0e13;color:var(--fg);font:15px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1470px;margin:auto;padding:1.6vw 2.5vw 2vw}
+header,footer,.row,.group,.timer,.chapter,.controls{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header,footer,.chapter{justify-content:space-between}header{margin:0 0 18px}h1{font-size:21px;margin:0;letter-spacing:.02em}
+.logo{display:inline-flex;align-items:center;justify-content:center;background:var(--gold);color:#151820;width:34px;height:34px;border-radius:10px;font:bold 19px system-ui}
+small,footer,.hint{font-size:13px;color:var(--dim)}button,label.file,select,input,textarea{font:inherit;color:inherit;background:#222733;border:1px solid #363d4d;border-radius:8px;padding:8px 12px}button,label.file,select{cursor:pointer;white-space:nowrap}
+button:hover,label.file:hover,.file:focus-within{border-color:var(--gold)}button:disabled{opacity:.5;cursor:default}
+.file input{position:absolute;width:1px;height:1px;opacity:0;padding:0}
+.gold{background:var(--gold);color:#181406;font-weight:700;border:1px solid transparent}
+nav{display:flex;gap:5px;padding:4px;background:#0c0f14;border-radius:10px}
+nav button{border:none;background:transparent;padding:6px 14px}
+nav button.active,#loop.active{background:#233f39;color:#89ebcb}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) clamp(260px,25%,390px);gap:16px}
+section,aside{background:var(--bg);border:1px solid var(--edge);border-radius:16px;overflow:hidden}
+.view{aspect-ratio:16/9;position:relative;background:#06070a;display:grid;place-items:center;overflow:hidden;cursor:pointer}
+video{position:absolute;width:100%;height:100%;inset:0;object-fit:contain;visibility:hidden}video.active{visibility:visible}
+#empty{text-align:center;line-height:2.2}#empty b{font-size:21px}
+.panel{padding:12px 16px 14px}input[type=range]{width:100%;cursor:pointer;accent-color:var(--gold);margin:0;display:block;padding:0}
+.timer{font:14px ui-monospace,Consolas,monospace;color:var(--dim);gap:7px}.timer b,#count,.chapter b,.cue.active time{color:var(--gold)}
+.controls{margin:12px 0;gap:7px}.controls button,.controls select{padding:6px 10px;font-size:14px}#play{min-width:58px}.grow{flex:1;min-width:0}.mono{font-variant-numeric:tabular-nums}
+.note{border-top:1px solid var(--edge);padding-top:12px}.note input{background:#0c0e14}
+aside{display:flex;flex-direction:column;min-height:0;position:relative}.chapter{padding:16px;border-bottom:1px solid var(--edge)}
+.scroll{position:relative;flex:1;min-height:200px}#list{position:absolute;inset:0;overflow:auto;padding:8px;scrollbar-width:thin}
+.cue{width:100%;text-align:left;white-space:pre-wrap;display:flex;gap:12px;align-items:baseline;background:none;border:1px solid transparent;line-height:1.55;overflow-wrap:anywhere}
+.cue time{color:var(--dim);font:13px Consolas,monospace}.cue.active{color:var(--gold);background:#332d21}
+.settings{border-top:1px solid var(--edge);padding:12px 16px;font-size:13px;color:var(--dim)}.settings .row{justify-content:space-between;margin:4px 0}.settings input{width:92px;padding:5px}
+#names{overflow-wrap:anywhere;color:var(--dim);margin:6px 0}footer{margin-top:14px}kbd{font:13px monospace;color:#d6d9e4;border:1px solid #35394a;border-radius:5px;padding:2px 6px}
+#msg{color:#99ecd8;min-height:22px}#fallback{width:100%;font-size:13px;margin-top:8px}
+@media(max-width:850px){.grid{grid-template-columns:1fr}.scroll{height:240px;flex:auto}header{margin:10px 0}.hint,small{font-size:12px}.panel{padding:10px}footer{font-size:12px}}
+</style>
+<main>
+<header><div class="row"><span class="logo">▶</span><h1>审片台</h1><small>Larus Code2Video</small></div>
+<div class="group"><label class="file">＋ 新版 A<input id="fileA" type="file" accept="video/*"></label><label class="file">＋ 旧版 B<input id="fileB" type="file" accept="video/*"></label>
+<label class="file">＋ 字幕<input id="sub" type="file" accept=".srt,.vtt,.json"></label></div></header>
+<div class="grid"><section>
+<div class="chapter"><nav><button class="active" id="a">A　新版</button><button id="b" disabled>B　旧版</button></nav>
+<small id="tip">按 V 切换版本</small><span class="mono" id="fpsTag">30 FPS</span></div>
+<div class="view" id="view">
+<video id="va" playsinline preload="auto"></video><video id="vb" playsinline preload="auto"></video>
+<div id="empty"><b>先选一条新版视频</b><br><small>再加旧版，按 V 对比。字幕可选。</small><br><small>文件只在本机打开，关闭前记得复制意见。</small></div></div>
+<div class="panel">
+<input type="range" min="0" step=".001" max="1" value="0" id="track" aria-label="进度" disabled>
+<div class="controls"><button id="play" class="gold">播放</button>
+<button id="prev" title="上一帧">←</button><button id="next" title="下一帧">→</button>
+<div class="timer"><b id="now">00:00.000</b> / <span id="duration">00:00.000</span><span id="frame">#0</span></div>
+<span class="grow"></span><button id="markIn">入点</button><button id="markOut">出点</button><button id="loop">循环</button>
+<select id="rate" aria-label="播放速度"><option value=".5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select></div>
+<div class="row note"><input id="note" class="grow" aria-label="修改意见" placeholder="点这里暂停，写下这帧要改的地方"><button class="gold" id="copy">复制意见</button></div>
+<textarea id="fallback" hidden readonly aria-label="待复制意见"></textarea>
+</div></section>
+<aside><div class="chapter"><strong>歌词 / 字幕</strong><b id="count">0 句</b></div>
+<div class="scroll"><div id="list"><p class="hint">导入 SRT、VTT 或 cues.json，点一句就能跳到对应画面。</p></div></div>
+<div class="settings">
+<div id="names">未载入视频</div>
+<div class="row"><label for="offset">旧版偏移（秒）</label><input id="offset" type="number" step=".01" value="0"></div>
+<div>旧版多 2 秒片头，填 2。中间有删减要分段对齐。</div>
+<div class="row"><label for="fps">当前版本帧率</label><input id="fps" type="number" min="1" max="240" step="any" value="30"></div>
+<div>按实际帧率填写，变帧率素材请以时间码为准。</div>
+</div></aside></div>
+<footer><span id="msg" role="status"></span><span><kbd>空格</kbd> 播放　<kbd>←</kbd> <kbd>→</kbd> 逐帧　<kbd>V</kbd> 切版　<kbd>I</kbd> <kbd>O</kbd> 选段　<kbd>L</kbd> 循环</span></footer>
+</main>
+<script>
+'use strict';
+const $=s=>document.getElementById(s), vids=[$('va'),$('vb')], files=['',''], fps=[30,30];
+let side=0, cues=[], selected=-1, loop=false, lo=null, hi=null, drag=false, resume=false;
+const cur=()=>vids[side], off=()=>Number($('offset').value)||0;
+const ready=v=>Number.isFinite(v.duration)&&v.duration>0;
+const pos=()=>Math.round((cur().currentTime-(side?off():0))*1e6)/1e6;
+const tell=s=>$('msg').textContent=s;
+function stamp(t){
+  const ms=Math.round(1000*Math.max(0,t));
+  return String(Math.floor(ms/60000)).padStart(2,'0')+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
+}
+function highlight(t){
+  let i=cues.findIndex(x=>t>=x.start&&t<x.end);
+  if(i===selected)return;
+  const box=$('list');
+  if(selected>=0)box.children[selected]?.classList.remove('active');
+  selected=i;
+  if(i>=0){
+    const row=box.children[i];row.classList.add('active');
+    if(!box.matches(':hover'))box.scrollTop=row.offsetTop-box.clientHeight*.42;
+  }
+}
+function show(){
+  let v=cur();if(!ready(v)||!ready(vids[0]))return;
+  let t=pos();
+  if(loop&&!v.paused&&t>=hi){if(lo+(side?off():0)>=v.duration){toggleLoop(false);return}seek(lo);return}
+  if(!drag)$('track').value=t;
+  $('now').textContent=stamp(v.currentTime);
+  $('duration').textContent=stamp(v.duration);
+  $('frame').textContent='#'+Math.round(v.currentTime*fps[side]);
+  $('play').textContent=v.paused?'播放':'暂停';
+  $('fpsTag').textContent=fps[side]+' FPS';
+  $('tip').textContent=side?'对应新版 '+stamp(t):'按 V 切换版本';
+  highlight(t);
+}
+function seek(t){
+  if(!ready(cur())||!Number.isFinite(t))return;
+  let s=t+(side?off():0);
+  if(s<0||s>cur().duration)tell('当前版本没有对应画面，已停在边界');
+  cur().currentTime=Math.max(0,Math.min(cur().duration,s));
+  if(loop&&(t<lo-.001||t>=hi))toggleLoop(false);
+  show();
+}
+function play(){if(!ready(cur()))return;cur().playbackRate=+$('rate').value;cur().play().catch(()=>tell('请点击播放，或改用 H.264 MP4')); }
+function toggle(){if(cur().paused)play();else cur().pause();show()}
+function switchTo(k){
+  if(k===side||!ready(vids[0]))return;
+  if(!ready(vids[k]))return tell('请先选择旧版视频');
+  const t=pos(),s=t+(k?off():0),moving=!cur().paused;
+  if(loop&&(lo+(k?off():0)<0||hi+(k?off():0)>vids[k].duration))toggleLoop(false);
+  if(k&& (s<0||s>=vids[k].duration))return tell('旧版没有对应时间，请调整偏移');
+  cur().pause();side=k;
+  vids.forEach((v,i)=>{v.classList.toggle('active',i===side);$(i?'b':'a').classList.toggle('active',i===side)});
+  $('fps').value=fps[side];seek(t);if(moving)play();
+}
+function resetLoop(){
+  lo=null;hi=null;loop=false;$('loop').classList.remove('active');
+  $('markIn').textContent='入点';$('markOut').textContent='出点';
+}
+for(let i=0;i<2;i++){
+  let v=vids[i];
+  $(i?'fileB':'fileA').onchange=e=>{
+    let f=e.target.files[0];if(!f)return;
+    if(side) switchTo(0);
+    cur().pause();v.pause();if(v.src)URL.revokeObjectURL(v.src);
+    files[i]=f.name;v.src=URL.createObjectURL(f);e.target.value='';
+    $('b').disabled=true;
+    resetLoop();if(!i){$('track').disabled=true;$('empty').hidden=false}
+    if(!$('note').value)$('fallback').hidden=true;
+  };
+  v.onloadedmetadata=()=>{
+    if(!ready(v))return tell('无法确认时长，请换用本地 MP4');
+    $('names').textContent='A · '+(files[0]||'待选')+(files[1]?'　B · '+files[1]:'');
+    $('b').disabled=!vids.every(ready);
+    if(!i){$('empty').hidden=true;$('va').classList.add('active');$('track').max=v.duration;$('track').disabled=false}
+    const diff=Math.abs(vids[1].duration-vids[0].duration-off());
+    tell(diff>.05?'两版时长不同，请核对片头和中间剪辑。':'请核对右侧帧率，确保两版片头对齐。');
+    show();
+  };
+  v.onerror=()=>tell('无法播放，请用当前浏览器支持的本地视频。');
+  v.onended=()=>{if(side===i&&loop){seek(lo);play()}};
+  v.onpause=v.onplay=v.onseeked=show;
+}
+function update(){if(!cur().paused)show();requestAnimationFrame(update)}
+requestAnimationFrame(update);
+$('track').onpointerdown=()=>{drag=true;resume=!cur().paused;cur().pause()};
+$('track').oninput=e=>seek(+e.target.value);
+function release(){if(drag){drag=false;if(resume)play();show()}}
+window.addEventListener('pointerup',release);window.addEventListener('pointercancel',release);
+$('offset').onchange=()=>{resetLoop();show()};
+$('fps').onchange=e=>{fps[side]=Math.min(240,Math.max(1,+e.target.value||30));e.target.value=fps[side];show()};
+$('rate').onchange=e=>cur().playbackRate=+e.target.value;
+$('a').onclick=()=>switchTo(0);$('b').onclick=()=>switchTo(1);
+$('view').onclick=$('play').onclick=toggle;
+function step(dir){cur().pause();seek((Math.round(cur().currentTime*fps[side])+dir)/fps[side]-(side?off():0))}
+$('prev').onclick=()=>step(-1);$('next').onclick=()=>step(1);
+function toggleLoop(on){
+  if(on&&(!ready(cur())||lo===null||hi===null||hi-lo<.04))return tell('请先设入点，再到后面设出点');
+  loop=on;$('loop').classList.toggle('active',on);
+  if(on){seek(lo);play()}
+}
+$('markIn').onclick=()=>{toggleLoop(false);lo=pos();$('markIn').textContent='入 '+stamp(lo)};
+$('markOut').onclick=()=>{toggleLoop(false);hi=pos();$('markOut').textContent='出 '+stamp(hi)};
+$('loop').onclick=()=>toggleLoop(!loop);
+function clock(s){return s.trim().replace(',','.').split(':').reduce((t,v)=>t*60+Number(v),0)}
+$('sub').onchange=async e=>{
+  const f=e.target.files[0];if(!f)return;e.target.value='';
+  try{
+    const s=(await f.text()).replace(/\r/g,'').trim();
+    let rows=/\.json$/i.test(f.name)?JSON.parse(s).filter(c=>!c.skip).map(c=>({start:+(c.start??c.t),end:+c.end,text:c.text})):
+      s.split(/\n[ \t]*\n+/).filter(b=>b.includes('-->')).map(b=>{
+        const lines=b.split('\n'),i=lines.findIndex(l=>l.includes('-->')), [a,z]=lines[i].split('-->');
+        return {start:clock(a),end:clock(z.trim().split(/\s/)[0]),text:lines.slice(i+1).join('\n')};
+      });
+    if(!rows.length||rows.some((r,i)=>!(r.start>=0&&r.end>r.start&&Number.isFinite(r.end)&&typeof r.text==='string'&&r.text.trim())||(i&&r.start<rows[i-1].end)))throw Error();
+    cues=rows;selected=-1;$('count').textContent=cues.length+' 句';$('list').replaceChildren();
+    cues.forEach(c=>{
+      const b=document.createElement('button'),time=document.createElement('time');
+      time.textContent=stamp(c.start);b.className='cue';
+      b.append(time,document.createTextNode(c.text));b.onclick=()=>seek(c.start);$('list').append(b);
+    });
+    tell('已载入 '+f.name);show();
+  }catch{tell('请检查单轨字幕的格式、顺序和时间是否重叠')}
+};
+$('note').onfocus=()=>cur().pause();
+$('copy').onclick=async()=>{
+  if(!ready(cur()))return tell('请先选新版视频');
+  cur().pause();show();
+  const text=[(side?'B 旧版':'A 新版')+' · '+files[side]+' · '+stamp(cur().currentTime),
+    '约第 '+Math.round(cur().currentTime*fps[side])+' 帧（'+fps[side]+' fps，从 0 起）',
+    side?'对应新版 '+stamp(pos()):'',cues[selected]?.text,$('note').value.trim()].filter(Boolean).join('\n');
+  const box=$('fallback');box.value=text;
+  try{await navigator.clipboard.writeText(text);box.hidden=true;tell('已复制，粘贴给 AI 就行。')}
+  catch{box.hidden=false;box.select();tell('内容已选中，请按 Ctrl / ⌘ + C 复制。')}
+};
+document.addEventListener('keydown',e=>{
+  if(e.target.matches('textarea,select,input:not([type=range])')||e.ctrlKey||e.metaKey||e.altKey)return;
+  const f={Space:toggle,KeyV:()=>switchTo(1-side),ArrowLeft:()=>step(-1),ArrowRight:()=>step(1),
+    KeyI:$('markIn').onclick,KeyO:$('markOut').onclick,KeyL:$('loop').onclick}[e.code];
+  if(f){e.preventDefault();if(!e.repeat||e.code.startsWith('Arrow'))f()}
+});
+</script></html>
