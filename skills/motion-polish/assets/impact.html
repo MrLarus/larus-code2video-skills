@@ -1,0 +1,155 @@
+<!doctype html><html lang="zh-CN"><title>动作落点检查</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';media-src blob:;img-src data: blob:">
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--ink:#f1f4fb;--quiet:#aab5c8;--mint:#80ebce;--gold:#ffce68;--line:#2d3545;--card:#151922}
+body{margin:0 auto;max-width:1320px;padding:28px clamp(12px,3vw,44px);background:#0c0f15;color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+header,nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header{justify-content:space-between;margin-bottom:22px}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:.02em}h2{font-size:18px;overflow-wrap:anywhere}
+small,.hint{font-size:13px;color:var(--quiet)}label.file,button,input,select{font:inherit;color:inherit;background:#222937;border:1px solid #394357;border-radius:9px;padding:8px 13px;max-width:100%}
+input[type=text],input[type=number]{background:#0c111a}input:focus,button:focus-visible{outline:2px solid var(--mint)}
+button,label.file,select{cursor:pointer}button:hover,.file:hover,.file:focus-within{border-color:var(--gold)}button:disabled{opacity:.5;cursor:default}
+.file input{position:absolute;width:1px;height:1px;opacity:0;padding:0}.hot{background:var(--gold);color:#15171a;font-weight:700}
+section,aside,article{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:18px}
+.mint,[role=status]{color:var(--mint)}[role=status]{font-size:14px;min-height:24px;margin:12px 0}
+time,output{font:14px ui-monospace,monospace;color:var(--gold)}.grow{flex:1;min-width:0}
+@media(max-width:700px){header{gap:14px}section,aside,article{padding:12px}body{font-size:14px}}
+</style>
+<style>
+#controls{gap:14px}input[type=number]{width:88px;padding:6px}#offset{width:108px}#clip{width:100%;background:#080b10;aspect-ratio:16/9;object-fit:contain;border-radius:10px}
+#pick{width:100%;margin-bottom:12px}#edit{display:grid;grid-template-columns:minmax(260px,36%) 1fr;gap:20px}
+#hits{margin:14px 0}#hits button{padding:5px 10px;font-size:14px}#hits button.on{border-color:var(--mint);color:var(--mint)}
+#show{margin:14px 0 0}#wall{display:grid;gap:10px}canvas{width:100%;display:block;border-radius:10px}
+#why{white-space:pre-line;overflow-wrap:anywhere;margin:8px 0}
+@media(max-width:760px){#edit{grid-template-columns:1fr}}
+</style>
+<header><div><h1>动作落点检查</h1><small>对着接触那一帧，看动作是早了还是晚了。</small></div>
+<nav><label class="file">＋ 视频<input type="file" id="file" accept="video/*"></label><label class="file">＋ 分镜<input id="plan" type="file" accept=".json,.vtt,.srt"></label></nav></header>
+<section id="edit"><div><video id="clip" controls playsinline preload="auto"></video></div>
+<div><select id="pick" aria-label="选择片段"><option>选分镜，也可以直接输入秒数</option></select>
+<div id="controls" class="row"><label>帧率 <input id="fps" type="number" value="30" min="1" max="240" step="any"></label>
+<label>前后 <input id="gap" type="number" value="1" min="1" max="120"> 帧</label>
+<label>片段起点 <input type="number" id="offset" value="0" min="0" step=".001"> 秒</label></div>
+<p id="why" class="hint">整片填 0。若从第 50 秒开始截了一段，填 50。片段内时间等于整片时间减去起点。</p>
+<div id="hits" class="row"></div>
+<div class="row"><input class="grow" id="sec" type="text" aria-label="整片秒数" placeholder="整片秒数，多个用逗号隔开"><button id="now">取当前帧</button></div>
+<div class="row" id="show"><button id="run" class="hot">检查落点</button><button id="save" disabled>保存对照图</button></div></div></section>
+<div id="msg" role="status">每行从左到右为提前、落点、延后。按固定帧率估算，遇到变帧率请核对原片。</div>
+<div id="wall"></div>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), msg=t=>$('msg').textContent=t;
+const ms=n=>Math.round(n*1000)/1000;
+const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+(Math.round(t*1000)%60000/1000).toFixed(3).padStart(6,'0');
+function parseTime(str){
+  if(!/^(?:\d+:)?[0-5]?\d:[0-5]\d(?:[.,]\d+)?$/.test(str))throw Error('请检查时间码 '+str);
+  return str.replace(',','.').split(':').reduce((t,n)=>60*t+Number(n),0);
+}
+function parsePlan(source){
+  const data=source.trim().replace(/\r/g,'');
+  let raw;
+  if(data.startsWith('['))raw=JSON.parse(data);
+  else raw=data.split(/\n[ \t]*\n+/).filter(b=>!(/^(WEBVTT|NOTE|STYLE|REGION)\b/.test(b))).map(b=>{
+    const lines=b.split('\n'),i=lines.findIndex(l=>l.includes('-->'));
+    if(i<0)throw Error('缺时间码，请检查 '+lines[0].slice(0,20));
+    const [a,z]=lines[i].split('-->');
+    return {start:parseTime(a.trim()),end:parseTime(z.trim().split(/\s/)[0]),text:lines.slice(i+1).join('\n')};
+  });
+  let endTime=0;
+  const out=raw.filter(r=>!r.skip).map((r,i)=>{
+    const start=r.start??r.t,end=r.end,hits=r.hits??[];
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start<endTime||end<=start||typeof r.text!=='string'||!r.text.trim())
+      throw Error('第 '+(i+1)+' 句有缺字、重叠或时间错误。请使用单轨字幕。');
+    if(!Array.isArray(hits)||hits.some((t,j)=>!Number.isFinite(t)||t<start||t>=end||(j&&t<=hits[j-1])))
+      throw Error('第 '+(i+1)+' 句落点越界、乱序或重复。请用整片秒数，含开始不含结束。');
+    endTime=end;
+    const row={id:i+1,start,end,text:r.text.trim(),hits};
+    for(const k of ['focus','action','camera','caption','keep'])row[k]=typeof r[k]==='string'?r[k]:'';
+    return row;
+  });
+  if(!out.length)throw Error('时间表为空');return out;
+}
+function save(blob,name){
+  const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),15000);
+}
+
+const v=$('clip');let rows=[],busy=false;
+function clearWall(){$('wall').replaceChildren();$('save').disabled=true}
+function setTimes(arr){
+  $('sec').value=arr.join(', ');$('hits').replaceChildren();clearWall();
+  arr.forEach(t=>{
+    const b=document.createElement('button');b.textContent=clock(t);
+    b.onclick=()=>{const s=t-Number($('offset').value);if(!Number.isFinite(v.duration)||s<0||s>=v.duration)return msg('这个时间不在视频内。');v.pause();v.currentTime=s};
+    $('hits').append(b);
+  });
+}
+$('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(!f)return;clearWall();if(v.src)URL.revokeObjectURL(v.src);v.src=URL.createObjectURL(f)};
+v.onerror=()=>msg('这个视频无法读取，请换用浏览器能播放的文件。');
+v.onloadedmetadata=()=>msg('当前视频 '+clock(v.duration)+'。先核对实际帧率和片段起点。');
+$('plan').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    rows=parsePlan(await f.text());$('pick').replaceChildren();
+    rows.forEach((r,i)=>$('pick').add(new Option(clock(r.start)+'  '+r.text+'  · '+r.hits.length+' 拍',i)));
+    $('pick').selectedIndex=Math.max(0,rows.findIndex(r=>r.hits.length));$('pick').onchange();
+  }catch(e){msg(e.message)}
+};
+$('pick').onchange=()=>{
+  const r=rows[+$('pick').value];if(!r)return;
+  $('why').textContent=[r.action&&'动作 · '+r.action,r.keep&&'保留 · '+r.keep].filter(Boolean).join('\n')||r.text;
+  setTimes(r.hits);msg(r.hits.length?'点标记可以回看，检查时会截取这句的所有落点。':'这句没有标动作，请输秒数。字幕出现时间未必是重音。');
+};
+$('now').onclick=()=>{if(!Number.isFinite(v.duration))return msg('先载入视频');v.pause();setTimes([ms(v.currentTime+Number($('offset').value))])};
+for(const key of ['sec','fps','offset','gap'])$(key).oninput=()=>{clearWall();if(key==='sec')$('hits').replaceChildren()};
+function seek(t){
+  return new Promise((ok,fail)=>{
+    const end=err=>{clearTimeout(timer);v.onseeked=null;err?fail(err):ok()};
+    const timer=setTimeout(()=>end(Error('定位超时，请缩短片段重试。')),8000);
+    v.onseeked=()=>end();v.currentTime=t;
+  });
+}
+async function render(t,rate,gap,start){
+  const c=document.createElement('canvas'),ctx=c.getContext('2d'),w=480,h=270;
+  c.width=3*w+32;c.height=h+92;
+  ctx.fillStyle='#151922';ctx.fillRect(0,0,c.width,c.height);
+  const center=Math.round((t-start)*rate);
+  ctx.font='bold 19px system-ui';ctx.fillStyle='#fdf1d4';ctx.fillText('整片 '+clock(t)+'   /   本段 '+clock(t-start)+'   ·   '+rate+' fps',18,29);
+  let missing=0;
+  for(const [j,frame] of [center-gap,center,center+gap].entries()){
+    const x=8+j*(w+8),y=45;
+    ctx.fillStyle=j===1?'#ffce68':'#263344';ctx.fillRect(x-2,y-2,w+4,h+4);
+    ctx.fillStyle='#080b11';ctx.fillRect(x,y,w,h);
+    if(frame<0||frame/rate>=v.duration){
+      ctx.fillStyle='#b9c5db';ctx.fillText('片段之外',x+185,y+h/2);missing++;
+    }else{
+      await seek(Math.min((frame+.45)/rate,v.duration-.0001));
+      const k=Math.min(w/v.videoWidth,h/v.videoHeight),dw=v.videoWidth*k,dh=v.videoHeight*k;
+      ctx.drawImage(v,x+(w-dw)/2,y+(h-dh)/2,dw,dh);
+    }
+    ctx.font='bold 18px system-ui';ctx.fillStyle=j===1?'#ffce68':'#bcc8de';
+    ctx.fillText(['提前','落点','延后'][j]+'   '+(frame<0||frame/rate>=v.duration?'—':'#'+frame+'   '+clock(frame/rate)),x+8,y+h+30);
+  }
+  $('wall').append(c);return missing;
+}
+$('run').onclick=async()=>{
+  if(busy)return;
+  const rate=Number($('fps').value),gap=Number($('gap').value),start=Number($('offset').value);
+  const list=$('sec').value.trim().split(/[\s,，]+/).filter(Boolean).map(Number);
+  if(!Number.isFinite(v.duration)||!v.videoWidth)return msg('请先载入视频。');
+  if(!(rate>=1&&rate<=240&&gap>=1&&gap<=120&&Number.isInteger(gap)&&Number.isFinite(start)&&start>=0))return msg('请检查帧率、间隔和片段起点。');
+  if(!list.length||list.length>12)return msg('每次检查 1 至 12 个落点。');
+  if(list.some(t=>!(t>=start&&t<start+v.duration&&Math.round((t-start)*rate)/rate<v.duration)))return msg('落点不在本段有效帧内，请核对整片秒数和片段起点。');
+  const t=v.currentTime;v.pause();v.controls=false;busy=true;clearWall();
+  const controls=[...document.querySelectorAll('button,input,select')];controls.forEach(e=>e.disabled=true);
+  try{
+    let missing=0;
+    for(const [i,target] of list.entries()){msg('取帧 '+(i+1)+' / '+list.length);missing+=await render(target,rate,gap,start)}
+    msg('已生成 '+list.length+' 组。'+(missing?'有 '+missing+' 格超出片段，已标出。':'')+'中间一格应看到接触或回弹。帧号从 0 起，按固定帧率估算。');
+  }catch(e){msg(e.message);clearWall()}
+  finally{v.currentTime=t;v.controls=true;busy=false;controls.forEach(e=>e.disabled=false);$('save').disabled=!$('wall').children.length}
+};
+$('save').onclick=()=>{
+  const parts=[...$('wall').children];if(!parts.length)return;
+  const c=document.createElement('canvas');c.width=parts[0].width;c.height=parts[0].height*parts.length;
+  parts.forEach((p,i)=>c.getContext('2d').drawImage(p,0,p.height*i));c.toBlob(blob=>{if(blob)save(blob,'impact.png');else msg('导出失败，请减少行数')});
+};
+</script></html>

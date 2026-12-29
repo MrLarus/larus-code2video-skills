@@ -1,0 +1,145 @@
+<!doctype html><html lang="zh-CN"><title>听音分镜台</title><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';script-src 'unsafe-inline';media-src blob:;img-src data: blob:">
+<style>
+*{box-sizing:border-box}html{color-scheme:dark;--ink:#f1f4fb;--quiet:#aab5c8;--mint:#80ebce;--gold:#ffce68;--line:#2d3545;--card:#151922}
+body{margin:0 auto;max-width:1320px;padding:28px clamp(12px,3vw,44px);background:#0c0f15;color:var(--ink);font:15px/1.6 system-ui,sans-serif}
+header,nav,.row{display:flex;flex-wrap:wrap;align-items:center;gap:10px}header{justify-content:space-between;margin-bottom:22px}
+h1,h2,p{margin:0}h1{font-size:23px;letter-spacing:.02em}h2{font-size:18px;overflow-wrap:anywhere}
+small,.hint{font-size:13px;color:var(--quiet)}label.file,button,input,select{font:inherit;color:inherit;background:#222937;border:1px solid #394357;border-radius:9px;padding:8px 13px;max-width:100%}
+input[type=text],input[type=number]{background:#0c111a}input:focus,button:focus-visible{outline:2px solid var(--mint)}
+button,label.file,select{cursor:pointer}button:hover,.file:hover,.file:focus-within{border-color:var(--gold)}button:disabled{opacity:.5;cursor:default}
+.file input{position:absolute;width:1px;height:1px;opacity:0;padding:0}.hot{background:var(--gold);color:#15171a;font-weight:700}
+section,aside,article{border:1px solid var(--line);background:var(--card);border-radius:16px;padding:18px}
+.mint,[role=status]{color:var(--mint)}[role=status]{font-size:14px;min-height:24px;margin:12px 0}
+time,output{font:14px ui-monospace,monospace;color:var(--gold)}.grow{flex:1;min-width:0}
+@media(max-width:700px){header{gap:14px}section,aside,article{padding:12px}body{font-size:14px}}
+</style>
+<style>
+main{display:grid;grid-template-columns:34% 1fr;gap:16px}
+#list{max-height:548px;overflow:auto;padding:2px}#list button{display:grid;grid-template-columns:82px 1fr auto;gap:9px;width:100%;text-align:left;align-items:baseline;border:1px solid transparent;background:none;overflow-wrap:anywhere;padding:12px 8px}
+#list time{color:#9aa9bc}#list button.active{background:#393324;color:var(--gold)}#list button:hover{border-color:#667387}
+aside h2{margin:0 0 12px 5px}audio{width:100%;height:40px}#stats{margin-left:auto}section label{display:block;margin:11px 0 0;color:var(--quiet);font-size:14px}section input[type=text]{display:block;width:100%;margin:4px 0;color:var(--ink);font-size:15px}#range{margin:4px 0 12px}
+#land{margin-top:12px;padding-top:12px;border-top:1px solid var(--line)}#land input{width:115px}
+#chips{margin-top:8px}#chips button{padding:4px 9px;color:var(--gold)}#chips button.remove{color:var(--quiet);margin-left:-8px}
+@media(max-width:800px){main{grid-template-columns:1fr}#list{max-height:155px}}
+</style>
+<header><div><h1>听音分镜台</h1><small>一句话可以有好几个落点。先听，再标。</small></div>
+<nav><label class="file">＋ 字幕 / 分镜<input type="file" id="plan" accept=".srt,.vtt,.json"></label><label class="file">＋ 音频或视频<input id="track" type="file" accept="audio/*,video/*"></label><button id="save" class="hot" disabled>导出分镜</button></nav></header>
+<audio id="audio" controls></audio>
+<div role="status" id="msg">导入单轨字幕和对应录音，或载入之前的分镜。文件留在本机，关闭前请导出。</div>
+<main><aside><h2 class="row">逐句选镜 <small id="stats"></small></h2><div id="list" class="hint">支持 SRT、VTT 和 JSON。点击句子跳到对应位置。</div></aside>
+<section><h2 id="text">等你选一句</h2><div id="range" class="row"><time id="times"></time><span class="grow"></span><button id="listen">试听这一句</button></div>
+<div id="fields"></div>
+<div class="row" id="land"><b>动作落点</b><button id="mark">按 M 记当前拍</button><span class="grow"></span><input id="at" type="number" step=".001" min="0" aria-label="整片秒数" placeholder="整片秒数"><button id="add">添加</button></div>
+<div class="row" id="chips"></div><small>用整片的绝对秒数。点标记回听，× 撤掉。手按可能偏晚，下一步看前后帧。</small>
+</section></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id), msg=t=>$('msg').textContent=t;
+const ms=n=>Math.round(n*1000)/1000;
+const clock=t=>String(Math.floor(t/60)).padStart(2,'0')+':'+(Math.round(t*1000)%60000/1000).toFixed(3).padStart(6,'0');
+function parseTime(str){
+  if(!/^(?:\d+:)?[0-5]?\d:[0-5]\d(?:[.,]\d+)?$/.test(str))throw Error('请检查时间码 '+str);
+  return str.replace(',','.').split(':').reduce((t,n)=>60*t+Number(n),0);
+}
+function parsePlan(source){
+  const data=source.trim().replace(/\r/g,'');
+  let raw;
+  if(data.startsWith('['))raw=JSON.parse(data);
+  else raw=data.split(/\n[ \t]*\n+/).filter(b=>!(/^(WEBVTT|NOTE|STYLE|REGION)\b/.test(b))).map(b=>{
+    const lines=b.split('\n'),i=lines.findIndex(l=>l.includes('-->'));
+    if(i<0)throw Error('缺时间码，请检查 '+lines[0].slice(0,20));
+    const [a,z]=lines[i].split('-->');
+    return {start:parseTime(a.trim()),end:parseTime(z.trim().split(/\s/)[0]),text:lines.slice(i+1).join('\n')};
+  });
+  let endTime=0;
+  const out=raw.filter(r=>!r.skip).map((r,i)=>{
+    const start=r.start??r.t,end=r.end,hits=r.hits??[];
+    if(!Number.isFinite(start)||!Number.isFinite(end)||start<endTime||end<=start||typeof r.text!=='string'||!r.text.trim())
+      throw Error('第 '+(i+1)+' 句有缺字、重叠或时间错误。请使用单轨字幕。');
+    if(!Array.isArray(hits)||hits.some((t,j)=>!Number.isFinite(t)||t<start||t>=end||(j&&t<=hits[j-1])))
+      throw Error('第 '+(i+1)+' 句落点越界、乱序或重复。请用整片秒数，含开始不含结束。');
+    endTime=end;
+    const row={id:i+1,start,end,text:r.text.trim(),hits};
+    for(const k of ['focus','action','camera','caption','keep'])row[k]=typeof r[k]==='string'?r[k]:'';
+    return row;
+  });
+  if(!out.length)throw Error('时间表为空');return out;
+}
+function save(blob,name){
+  const a=document.createElement('a'),u=URL.createObjectURL(blob);a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),15000);
+}
+
+const audio=$('audio'), fields={focus:['第一眼看哪里','例：桌上的金色键帽'],action:['哪个动作落在重音上','例：键帽回弹，字顶出来'],camera:['机位怎么动，停在哪里','例：从肩后推到键盘，跟着字抬头'],caption:['字出现在哪里','例：印在键帽上，回弹后立起来'],keep:['下次修改必须保留','例：停半拍再弹第二组']};
+let rows=[],n=-1,stop=null,dirty=false;
+const loaded=()=>Number.isFinite(audio.duration);
+for(const [key,[desc,hint]] of Object.entries(fields)){
+  const l=document.createElement('label'),e=document.createElement('input');l.textContent=desc;e.type='text';e.id=key;e.placeholder=hint;e.disabled=true;
+  e.oninput=()=>{rows[n][key]=e.value;dirty=true;label(n)};l.append(e);$('fields').append(l);
+}
+function label(i){
+  const r=rows[i],b=$('list').children[i],t=document.createElement('time'),s=document.createElement('small');
+  t.textContent=clock(r.start);s.textContent=r.hits.length?r.hits.length+' 拍':r.action?'已填':'';
+  b.replaceChildren(t,document.createTextNode(r.text),s);
+  $('stats').textContent=rows.filter(x=>x.action.trim()).length+' / '+rows.length+' 句已写动作';
+}
+function chips(){
+  $('chips').replaceChildren();rows[n].hits.forEach((t,j)=>{
+    const b=document.createElement('button'),x=document.createElement('button');
+    b.textContent=clock(t);b.onclick=()=>{if(loaded()){audio.pause();stop=null;audio.currentTime=t}else msg('请先加载对应的录音')};
+    x.textContent='×';x.className='remove';x.setAttribute('aria-label','移除 '+b.textContent);
+    x.onclick=()=>{rows[n].hits.splice(j,1);dirty=true;chips();label(n)};$('chips').append(b,x);
+  });
+}
+function choose(i,seek=true){
+  if(!rows[i])return;
+  $('list').children[n]?.classList.remove('active');n=i;
+  const r=rows[i],b=$('list').children[i];b.classList.add('active');
+  if(!seek)$('list').scrollTop=b.offsetTop-$('list').firstElementChild.offsetTop-60;
+  $('text').textContent=r.text;$('times').textContent=clock(r.start)+' — '+clock(r.end);$('at').value='';
+  for(const k in fields){$(k).disabled=false;$(k).value=r[k]}
+  if(seek&&loaded()){stop=null;audio.currentTime=r.start}
+  chips();
+}
+function status(){
+  if(loaded()&&rows.length&&rows.at(-1).end>audio.duration+.01)return msg('末句超过录音长度，请核对版本。');
+  msg(rows.length?'已载入 '+rows.length+' 句。只给需要卡点的动作打标，其他句子可以留空。':'请选择字幕或分镜。');
+}
+$('plan').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{
+    const data=parsePlan(await f.text());
+    if(dirty&&!confirm('分镜还没导出，确定要放弃本次修改吗？'))return;
+    audio.pause();stop=null;n=-1;rows=data;dirty=false;$('list').replaceChildren();
+    rows.forEach((r,i)=>{const b=document.createElement('button');b.onclick=()=>choose(i);$('list').append(b);label(i)});
+    $('save').disabled=false;choose(0);status();
+  }catch(err){msg(err.message)}
+};
+$('track').onchange=e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  stop=null;audio.pause();if(audio.src)URL.revokeObjectURL(audio.src);audio.src=URL.createObjectURL(f);
+};
+audio.onloadedmetadata=()=>{if(n>=0)audio.currentTime=rows[n].start;status()};
+audio.onerror=()=>msg('音轨无法播放，请换成浏览器能播放的文件。');
+$('listen').onclick=()=>{
+  if(!loaded()||n<0)return msg('请先载入字幕和录音');
+  const r=rows[n];stop=r.end;audio.currentTime=r.start;audio.play().catch(()=>msg('请点播放器试听'));
+};
+function tick(){if(stop!==null&&audio.currentTime>=stop){audio.pause();stop=null}requestAnimationFrame(tick)}
+requestAnimationFrame(tick);audio.onpause=()=>{stop=null};
+function mark(manual){
+  if(n<0)return msg('先选一句。');
+  if(!manual&&!loaded())return msg('请载入录音，或手填整片秒数。');
+  if(manual&&!$('at').value)return msg('请输入整片秒数。');
+  const t=ms(manual?Number($('at').value):audio.currentTime);
+  const i=manual?n:rows.findIndex(r=>r.start<=t&&t<r.end),r=rows[i];
+  if(!r||!(t>=r.start&&t<r.end))return msg('这个时间不在句内。检查整片秒数或字幕空档。');
+  if(r.hits.includes(t))return msg('已经标过这个时间了。');
+  if(i!==n)choose(i,false);
+  r.hits.push(t);r.hits.sort((a,b)=>a-b);dirty=true;label(i);chips();$('at').value='';msg('已标 '+clock(t)+' · '+r.text);
+}
+$('add').onclick=()=>mark(true);$('mark').onclick=()=>mark(false);
+document.addEventListener('keydown',e=>{if(e.code==='KeyM'&&!e.repeat&&!e.target.matches('input')&&!e.ctrlKey&&!e.metaKey&&!e.altKey)mark(false)});
+$('save').onclick=()=>{save(new Blob([JSON.stringify(rows,null,2)],{type:'application/json'}),'shots.json');dirty=false;msg('请确认已保存 shots.json。可交给制片、落点检查或审片使用。')};
+window.onbeforeunload=e=>{if(dirty){e.preventDefault();e.returnValue=''}};
+</script></html>

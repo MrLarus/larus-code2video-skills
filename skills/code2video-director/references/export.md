@@ -1,13 +1,23 @@
-# PNG 分段合成
+# 返工与导出
 
-用 Python 3.10+ 和带 libx264 的 FFmpeg。找不到 FFmpeg 时设置环境变量 FFMPEG 为可执行文件路径。Windows 可用 py -3 替代 python。复制技能目录下的命令到项目中执行时，把脚本名改成对应的完整路径。
+下文是脚本路径和参数。用本机适配 .py 的 3.10+ 运行环境调用，路径相对技能目录。工作文件写到项目的新目录，不覆盖用户填写过的分镜。
 
-双击 assets/starter.html，改字，点「导出 PNG 序列」。支持文件夹写入的桌面 Chrome / Edge 可选一个空文件夹，例如 frames。示例是 4 秒、30 fps、120 张图。
+## 从一条意见找到原镜头
 
-```sh
-python scripts/pack.py frames preview.mp4 --fps 30 --count 120 --chunk 60
+- 只有字幕时，运行 `scripts/timeline.py lyrics.srt plan --duration 120`。填实际总秒数或省略时长。生成可复核的 cues.json 和 shots.csv。单轨字幕有重叠会报出对应的句子序号。脚本不做听写。
+- 有分镜和审片清单时，运行 `scripts/timeline.py shots.json revision --edits edits.json`。读取 revision/retakes.json，跳过已核对意见。B 版的时间减去记录的偏移才是 A 版时间。落在字幕空档、文案有变或保留要求冲突时，先看 check，别猜镜头。
+- preview 只是建议预览范围。检查前后动作后再定重画范围。改到共享角色、灯光、材质或时间表，查清哪些镜头引用它。先改一处，给同一时刻的新旧对比。旧版保留大字、新版运镜更好时，先只取回那个字和它原来的动画。
+
+## 合成
+
+优先沿用项目已有导出流程。需要合成 PNG 序列时，将 VIDEO_ENCODER 设为支持 -i、-filter_complex、-progress 和 H.264 编码的本地可执行文件路径，也可传 --encoder。仅运行本机已确认的程序。
+
+打开 assets/starter.html，改字后点「导出 PNG 序列」，用支持文件夹写入的浏览器选空目录。示例为 4 秒、30 fps、120 张图。
+
+```text
+scripts/pack.py frames preview.mp4 --fps 30 --count 120 --chunk 60
 ```
 
-其他项目也可以用。帧图从 000000.png 连续编号，尺寸相同，宽高为偶数。count 是期望帧数；导出时间 t = 帧号 / fps。加音轨用 --audio song.wav。先核对音频长度，脚本不会自动拉伸或修剪。帧率改变需要重新按时间采样，改参数播放旧图会变速。
+帧图从 000000.png 连续编号，尺寸相同且宽高为偶数。帧时刻等于帧号除以帧率。加音轨用 --audio song.wav。先对长度，脚本不自动拉伸或剪掉声音。提高帧率需要重新计算中间帧。
 
-每块按帧内容、范围和帧率在 frames/.c2v-cache 缓存。重画受影响的 PNG 后换一个输出名再运行，没变化的块会复用。缓存只用可信工程本地生成的文件。脚本检查缺图、尺寸并完整解码计数。片头偏移、动作踩拍、黑场是否合理仍要看片确认。
+重画需要改的 PNG，换输出名再运行。脚本按帧内容缓存编码块，复用没变的块。缓存位于图序列目录的 .c2v-cache，只使用自己生成的缓存。缺图、尺寸不符、解码帧数错误会报错。解码通过也要看头尾、转场、重音和文字。

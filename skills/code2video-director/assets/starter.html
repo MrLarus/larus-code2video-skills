@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>把这颗键换成你的字 · Larus</title>
+<title>把这颗键换成你的字</title>
 <style>
 body{background:#080d15;color:#efede4;font:15px system-ui;margin:4vh auto;padding:0 2vw;max-width:1100px}
 canvas{background:#091120;width:100%;border-radius:16px;display:block}nav{display:flex;gap:12px;margin:14px 0;align-items:center;flex-wrap:wrap}
@@ -55,7 +55,7 @@ function renderAt(t){
   if(jump>0){
     const u=t-1.63,word=$('word').value.trim()||'改',y=pt(0,80,0)[1]-jump*(205+Math.sin(u*4)*12)-Math.sin(Math.min(1,u/.52)*Math.PI)*78;
     g.save();g.translate(640,y);g.rotate(-.09+.06*Math.sin(u*3));g.scale(jump,jump);
-    g.textBaseline='middle';g.font='1000 232px "Microsoft YaHei",sans-serif';
+    g.textBaseline='middle';g.font='1000 232px sans-serif';
     g.shadowColor='#3fe1ff';g.shadowBlur=40;g.fillStyle='#28e6ff';g.fillText(word,0,0,840);g.shadowBlur=0;
     for(let k=18;k>=0;k--){g.fillStyle=k?'#0c7197':'#bcfcff';g.fillText(word,k*.64,k,840)}
     g.restore();
@@ -73,7 +73,7 @@ $('play').onclick=()=>run(!running);
 $('word').oninput=()=>renderAt(t);
 $('seek').oninput=e=>{run(false);t=+e.target.value;renderAt(t)};
 $('save').onclick=async()=>{
-  if(!window.showDirectoryPicker)return $('status').textContent='请用桌面 Chrome 或 Edge 打开后再导出。';
+  if(!window.showDirectoryPicker)return $('status').textContent='请用支持文件夹写入的桌面浏览器打开后再导出。';
   run(false);saving=true;document.querySelectorAll('nav>*').forEach(e=>e.disabled=true);
   try{
     const dir=await showDirectoryPicker({mode:'readwrite'});

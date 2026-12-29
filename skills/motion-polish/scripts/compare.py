@@ -17,7 +17,10 @@ def main():
     p.add_argument("--labels", nargs="+", help="one per tile, use with --font")
     p.add_argument("--note", help="fourth tile with 3 sources, use with --font")
     p.add_argument("--audio", action="store_true", help="keep audio from the first source")
+    p.add_argument("--encoder", default=os.environ.get("VIDEO_ENCODER"), help="local media executable")
     a = p.parse_args()
+    if not a.encoder:
+        p.error("请通过 --encoder 或 VIDEO_ENCODER 指定本机兼容的编码器路径")
     n = len(a.videos)
     starts = a.starts or [0]*n
     if n not in (2, 3, 4) or n != len(starts) or min(starts) < 0 or not (a.seconds > 0 and a.fps > 0):
@@ -29,7 +32,7 @@ def main():
     if a.labels or a.note:
         if not a.font or not a.font.is_file():
             p.error("文字需要 --font 指向本地字体")
-    ff = os.environ.get("FFMPEG", "ffmpeg")
+    ff = a.encoder
     if os.path.isfile(ff):
         ff = str(Path(ff).resolve())
     a.out.parent.mkdir(parents=True, exist_ok=True)
@@ -68,7 +71,7 @@ def main():
         cmd += ["-filter_complex", ";".join(graph), "-map", "[grid]"]
         if a.audio:
             cmd += ["-map", "0:a:0?", "-c:a", "aac", "-b:a", "160k"]
-        subprocess.run(cmd + ["-c:v", "libx264", "-crf", "18", "-pix_fmt", "yuv420p",
+        subprocess.run(cmd + ["-c:v", "h264", "-crf", "18", "-pix_fmt", "yuv420p",
                               "-t", str(a.seconds), "-shortest", "-movflags", "+faststart",
                               str(a.out.resolve())], check=True, cwd=folder)
 

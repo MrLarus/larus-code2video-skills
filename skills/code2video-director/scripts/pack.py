@@ -7,11 +7,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-FF = os.environ.get("FFMPEG", "ffmpeg")
 
 
-def run(*args):
-    subprocess.run([FF, "-hide_banner", "-v", "error", "-xerror", "-nostdin",
+def run(encoder, *args):
+    subprocess.run([encoder, "-hide_banner", "-v", "error", "-xerror", "-nostdin",
                     "-n", *map(str, args)], check=True)
 
 
@@ -23,7 +22,10 @@ def main():
     p.add_argument("--count", type=int, required=True)
     p.add_argument("--chunk", type=int, default=150)
     p.add_argument("--audio", type=Path)
+    p.add_argument("--encoder", default=os.environ.get("VIDEO_ENCODER"), help="local media executable")
     a = p.parse_args()
+    if not a.encoder:
+        p.error("请通过 --encoder 或 VIDEO_ENCODER 指定本机兼容的编码器路径")
     if min(a.chunk, a.fps, a.count) < 1 or a.output.suffix.lower() != ".mp4":
         p.error("帧数、块长和帧率须为正整数，输出须为 MP4")
     if a.output.exists():
@@ -55,18 +57,18 @@ def main():
                 continue
             print("编码", start, end)
             tmp = temp / part.name
-            run("-framerate", a.fps, "-start_number", start, "-i", a.frames / "%06d.png",
-                "-frames:v", end-start, "-c:v", "libx264", "-crf", 17, "-pix_fmt", "yuv420p",
+            run(a.encoder, "-framerate", a.fps, "-start_number", start, "-i", a.frames / "%06d.png",
+                "-frames:v", end-start, "-c:v", "h264", "-crf", 17, "-pix_fmt", "yuv420p",
                 "-video_track_timescale", a.fps * 1000, tmp)
             tmp.replace(part)
         listing = temp / "list.txt"
         listing.write_text("".join(f"file '../{v.name}'\n" for v in clips), encoding="ascii")
         more = ["-i", a.audio, "-map", "0:v:0", "-map", "1:a:0", "-c:a", "aac", "-b:a", "192k"] if a.audio else []
         # Never stretch or truncate a soundtrack to hide a timing error.
-        run("-f", "concat", "-safe", "0", "-i", listing, *more, "-c:v", "copy",
+        run(a.encoder, "-f", "concat", "-safe", "0", "-i", listing, *more, "-c:v", "copy",
             "-movflags", "+faststart", a.output)
         report = temp / "progress"
-        run("-i", a.output, "-map", "0:v", "-map", "0:a?", "-progress", report,
+        run(a.encoder, "-i", a.output, "-map", "0:v", "-map", "0:a?", "-progress", report,
             "-fps_mode", "passthrough", "-f", "null", "-")
         info = dict(s.split("=", 1) for s in report.read_text().splitlines() if "=" in s)
         if int(info["frame"]) != a.count:

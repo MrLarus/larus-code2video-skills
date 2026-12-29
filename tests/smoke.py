@@ -1,4 +1,4 @@
-"""Run with Python 3.10+ and FFmpeg. Only temporary, synthetic inputs."""
+"""Run offline. Set VIDEO_ENCODER to include the optional video tests."""
 import json
 import os
 from pathlib import Path
@@ -10,12 +10,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1] / "skills"
 DIRECTOR = ROOT / "code2video-director/scripts"
 MOTION = ROOT / "motion-polish/scripts"
-FF = os.environ.get("FFMPEG", "ffmpeg")
+FF = os.environ.get("VIDEO_ENCODER")
 
 
 def run(*args, ok=True):
+    if args[0] == sys.executable:
+        args = (args[0], "-X", "utf8", *args[1:])
     r = subprocess.run(list(map(str, args)), capture_output=True, encoding="utf-8",
-                       errors="replace", env={**os.environ, "PYTHONUTF8": "1"})
+                       errors="replace")
     if (r.returncode == 0) != ok:
         raise AssertionError(r.stderr)
     return r.stdout
@@ -36,6 +38,44 @@ class Smoke(unittest.TestCase):
             bad.write_text(json.dumps(sheet), encoding="utf8")
             run(sys.executable, timeline, bad, root / "reject", ok=False)
 
+    def test_revision(self):
+        with tempfile.TemporaryDirectory() as t:
+            root = Path(t)
+            source = ROOT.parent / "examples/shots.json"
+            timeline = DIRECTOR / "timeline.py"
+            item = {"version": "B", "seconds": 1.9, "offset": .1, "note": "保留原字"}
+            notes = root / "edits.json"
+            notes.write_text(json.dumps({"edits": [
+                item, dict(item, done=True), dict(item, subtitle="错版"), dict(item, seconds=8)
+            ]}), encoding="utf8")
+            run(sys.executable, timeline, source, root, "--edits", notes)
+            out = json.loads((root / "retakes.json").read_text("utf8"))
+            self.assertEqual(len(out), 3)
+            self.assertEqual(out[0]["time_a"], 1.8)
+            self.assertEqual(out[0]["cue_id"], 3)
+            self.assertTrue(all("check" in x and "cue_id" not in x for x in out[1:]))
+            self.assertEqual(out[0]["hits"], [2.133])
+            rows = json.loads(source.read_text("utf8"))
+            for hits in ([1.6, 1.6], [1.7, 1.6], [1.8], [-2]):
+                rows[1]["hits"] = hits
+                bad = root / "bad.json"
+                bad.write_text(json.dumps(rows), encoding="utf8")
+                run(sys.executable, timeline, bad, root / "bad", ok=False)
+
+    def test_offline_pages(self):
+        parsers = []
+        for file in sorted(ROOT.glob("*/assets/*.html")):
+            page = file.read_text("utf8")
+            self.assertNotIn("https://", page)
+            self.assertNotIn("http://", page)
+            self.assertNotIn("localStorage", page)
+            if file.name in ("board.html", "review.html", "impact.html"):
+                i = page.index("function parseTime")
+                parsers.append(page[i:page.index("function save", i)])
+        self.assertEqual(len(parsers), 3)
+        self.assertEqual(len(set(parsers)), 1)
+
+    @unittest.skipUnless(FF, "Set VIDEO_ENCODER for the media test")
     def test_media(self):
         with tempfile.TemporaryDirectory() as t:
             root = Path(t)
